@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coração de letras</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box }
+  body { background:#000; height:100vh; height:100dvh; display:flex; flex-direction:column; overflow:hidden; font-family:Consolas, monospace }
+  canvas { flex:3; min-height:0; width:100%; cursor:pointer }
+  pre { flex:2; min-height:0; overflow:hidden; border-top:1px solid #222; padding:12px 16px; color:#ccc; font-size:12px; line-height:1.5 }
+</style>
+</head>
+<body>
+<canvas id="tela"></canvas>
+<pre id="codigo"></pre>
+<script>
+
+const COR = [255, 70, 110];   // cor do coração (vermelho, verde, azul)
+const LETRAS = "Haycca";        // letras que formam o desenho
+const VELOCIDADE = 0.7;       // velocidade do giro
+const TEMPO_DESENHO = 5;      // segundos para se desenhar
+
+const tela = document.getElementById("tela");
+const ctx = tela.getContext("2d");
+
+// 1. cria pontos na superfície de um coração 3D
+const pontos = [];
+function f(x, y, z) {          // negativo = dentro do coração
+  const a = x*x + 2.25*z*z + y*y - 1;
+  return a*a*a - x*x*y*y*y - 0.1125*z*z*y*y*y;
+}
+while (pontos.length < 2600) {
+  // sorteia uma direção e procura onde ela cruza a superfície
+  let dx = Math.random()*2-1, dy = Math.random()*2-1, dz = Math.random()*2-1;
+  const n = Math.hypot(dx, dy, dz);
+  if (n > 1 || n < 0.1) continue;
+  dx /= n; dy /= n; dz /= n;
+  let dentro = 0, fora = 2;
+  for (let i = 0; i < 20; i++) {
+    const m = (dentro + fora) / 2;
+    f(dx*m, dy*m, dz*m) < 0 ? dentro = m : fora = m;
+  }
+  const x = dx*dentro, y = dy*dentro, z = dz*dentro, e = 0.001;
+  // normal: para onde a superfície "olha" (usada na luz)
+  const nx = f(x+e,y,z)-f(x-e,y,z), ny = f(x,y+e,z)-f(x,y-e,z), nz = f(x,y,z+e)-f(x,y,z-e);
+  const t = Math.hypot(nx, ny, nz) || 1;
+  pontos.push({ x, y, z, nx:nx/t, ny:ny/t, nz:nz/t,
+    letra: LETRAS[pontos.length % LETRAS.length],
+    ordem: (y + 1.1) / 2.4 + Math.random()*0.08,   // desenha de baixo para cima
+    ax: Math.random()*6-3, ay: Math.random()*6-3 }); // de onde a letra vem voando
+}
+
+// poeira brilhante no fundo
+const poeira = Array.from({length:120}, () => [Math.random(), Math.random(), Math.random()*7]);
+
+let inicio = performance.now();
+tela.onclick = () => inicio = performance.now(); // clique para recomeçar
+
+// 2. desenha quadro a quadro
+function animar(agora) {
+  const t = (agora - inicio) / 1000;
+  const L = tela.clientWidth, A = tela.clientHeight, d = devicePixelRatio || 1;
+  if (tela.width !== Math.round(L*d) || tela.height !== Math.round(A*d)) {
+    tela.width = Math.round(L*d); tela.height = Math.round(A*d);
+  }
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  ctx.globalCompositeOperation = "source-over";
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, L, A);
+  ctx.globalCompositeOperation = "lighter";
+
+  for (const [px, py, fase] of poeira) {
+    ctx.fillStyle = `rgba(255,255,255,${0.1 + 0.25*Math.max(0, Math.sin(t*2+fase))})`;
+    ctx.fillRect(px*L, py*A, 1.5, 1.5);
+  }
+
+  const giro = Math.max(0, t - TEMPO_DESENHO) * VELOCIDADE;
+  const c = Math.cos(giro), s = Math.sin(giro);
+  const pulso = 1 + 0.04*Math.pow(Math.max(0, Math.sin(t*5)), 6); // batida
+  const escala = Math.min(L, A) * 0.33 * pulso;
+  ctx.font = `bold ${Math.max(7, Math.min(L, A)*0.019)}px Consolas, monospace`;
+  ctx.textAlign = "center";
+
+  for (const p of pontos) {
+    let k = (t / TEMPO_DESENHO * 1.2 - p.ordem) / 0.15;
+    if (k <= 0) continue;
+    k = Math.min(k, 1);
+    const falta = Math.pow(1 - k, 3);
+    const x = p.x*c + p.z*s, z = -p.x*s + p.z*c;        // gira no eixo Y
+    const nx = p.nx*c + p.nz*s, nz = -p.nx*s + p.nz*c;
+    const persp = 4 / (4 - z);
+    const sx = L/2 + (x + p.ax*falta) * escala * persp;
+    const sy = A/2 - (p.y - 0.1 + p.ay*falta) * escala * persp;
+    const luz = Math.max(0, nx*0.4 + p.ny*0.5 + nz*0.75);
+    const brilho = Math.pow(luz, 12);                    // reflexo
+    const borda = Math.pow(1 - Math.abs(nz), 2);         // contorno aceso
+    const alfa = Math.min(1, 0.12 + luz*0.5 + borda*0.6) * (z > 0 ? 1 : 0.55) * k;
+    const [r, g, b] = COR.map(v => Math.round(v + (255 - v)*brilho));
+    ctx.fillStyle = `rgba(${r},${g},${b},${alfa})`;
+    ctx.fillText(p.letra, sx, sy);
+    if (brilho > 0.7 && Math.sin(t*6 + p.ax*20) > 0.93) { // cintilada
+      ctx.fillRect(sx - 7, sy - 3, 14, 1);
+      ctx.fillRect(sx, sy - 10, 1, 14);
+    }
+  }
+  requestAnimationFrame(animar);
+}
+requestAnimationFrame(animar);
+
+// 3. mostra este próprio código sendo "digitado" embaixo
+const fonte = document.currentScript.textContent.trim();
+const painel = document.getElementById("codigo");
+let letra = 0;
+setInterval(() => {
+  letra = (letra + 3) % fonte.length;
+  painel.textContent = fonte.slice(0, letra).split("\n")
+    .slice(-Math.max(1, Math.floor((painel.clientHeight - 24) / 18))).join("\n") + "█";
+}, 30);
+</script>
+</body>
+</html>
